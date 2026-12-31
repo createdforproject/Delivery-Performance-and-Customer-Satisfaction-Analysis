@@ -1,10 +1,10 @@
 # Data quality log: Olist e-commerce dataset
 
-*Last updated: 18 October 2026*
+*Last updated: 31 December 2026*
 
-This log records every data problem found while profiling the 9 Olist tables, the evidence for it, and the decision taken. No rows were deleted: faulty rows were flagged and kept, and every table keeps its raw row count (the translation lookup grows by 3 rows by design).
+This log records every data problem found while profiling the 9 Olist tables, the evidence for it, and the decision taken. No rows were deleted from the cleaned tables: faulty rows were flagged and kept, and every table keeps its raw row count (the translation lookup grows by 3 rows by design). Analysis queries filter some rows out, as described in section 11.
 
-**Status:** all 12 issues are decided and applied in the cleaned tables. Open follow-up work is listed in section 10.
+**Status:** issues 1 to 12 were decided and applied in the first round (18 October 2026). Section 11 records the second round of analysis. Sections 6 and 7 are first-round results. Open work is in section 10.
 
 ## 1. Raw tables
 
@@ -85,7 +85,7 @@ Order of steps matters: flags were built before missing categories were filled, 
 
 The shapes above were printed from the save step and match the expected values. `geolocations` is unchanged and is not used in any finding.
 
-## 6. Findings
+## 6. First-round findings (18 October 2026)
 
 Definitions: **late** = delivery date after the estimated date, compared by calendar day. **Unhappy** = review score 2 or less. Counts are reviews, not orders.
 
@@ -125,9 +125,9 @@ Definitions: **late** = delivery date after the estimated date, compared by cale
 - Zip prefixes: about 14,994 distinct. The top prefix (22790, Rio) has 142 rows, about 21 times an even split. Sao Paulo city is spread over 2,843 prefixes (largest 36 rows); Rio over 373 (largest 142).
 - Sellers (3,095 rows): SP 59.7%, PR 11.3%, MG 7.9%, SC 6.1%, RJ 5.5%, RS 4.2%. Sao Paulo city holds about 22% of sellers, roughly 5.5 times the next city. These seller figures were calculated with SQL on the `sellers` table (share of sellers by state and by city).
 
-## 7. Dashboard cross-check (Power BI vs SQL)
+## 7. First-round dashboard cross-check (Power BI vs SQL)
 
-The Power BI report was built on the cleaned tables and its numbers were compared with sections 5 and 6.
+The first Power BI report was built on the cleaned tables and its numbers were compared with sections 5 and 6.
 
 | Measure | Power BI | This log |
 |---|---|---|
@@ -141,20 +141,24 @@ The Power BI report was built on the cleaned tables and its numbers were compare
 | Unhappy %, more than 7 days late | 79.16% | 79.2% |
 | Reviews per band (on time / 1-3 / 4-7 / over 7 / no date) | 89,949 / 1,856 / 1,756 / 2,798 / 2,865 | same |
 
-The delay-band chart and the late-vs-not-late chart on the dashboard exclude the 2,865 reviews with no delivery date, and the page says so. The dashboard also shows an average review score of 4.09 (not checked against SQL).
+The delay-band chart and the late-vs-not-late chart on that dashboard exclude the 2,865 reviews with no delivery date, and the page says so. The dashboard also shows an average review score of 4.09 (not checked against SQL).
 
 ## 8. Limits
 
 - The findings show association, not cause. A late order may differ from an on-time one in other ways (product, seller, route).
 - Only customers who left a review are counted, and review behaviour is not random.
-- `review_id` is not unique: a Power BI card showed about 98.4K distinct values against 99,224 rows. This suggests duplicated review IDs and possibly orders with more than one review, but it has not been checked with SQL, so the findings count review rows as they are.
+- `review_id` is not unique: a Power BI card showed about 98.4K distinct values against 99,224 rows. Duplicated `review_id` values have not been counted with SQL. First-round findings count review rows; second-round state review results keep one review per order.
 - Calendar-day comparison: an order delivered on the estimated day counts as on time, and time of day is ignored.
-- "Unhappy" (score 2 or less) is a chosen cutoff; another cutoff would change the percentages.
-- Small groups (for example the 2 `approved` orders) give percentages that mean little.
+- "Unhappy" or "bad" (score 2 or less) is a chosen cutoff; another cutoff would change the percentages.
+- Small groups (for example states with very few late orders) give percentages that mean little.
 - Geography shares count orders (or sellers), not unique customers.
 - City names keep their spelling variants (issue 8).
+- Seller and route results cover single-seller orders only. The capped seller share is an upper estimate.
+- The data does not show why deliveries were late.
 
 ## 9. Corrections made along the way
+
+### First round
 
 - The null percentage first divided by non-null rows, which gave values above 100% for review titles. Fixed to divide by all rows of the table.
 - The carrier flag first gave 20 (date-only comparison), then 24 (a second condition was mixed in). Final: 23 and 1, as separate columns using full timestamps.
@@ -167,11 +171,51 @@ The delay-band chart and the late-vs-not-late chart on the dashboard exclude the
 - An early freight query filtered statuses with `!= 'canceled' OR != 'unavailable'`. A row cannot equal both, so the filter removed nothing; it was changed to `NOT IN ('canceled', 'unavailable')`.
 - An early claim that "no city dominates" was wrong: Sao Paulo city is 15.6% of orders.
 
+### Second round
+
+- Timestamps were compared, so delivery on the estimated day could count as late. Changed to calendar dates.
+- State results counted review rows instead of orders. Changed to one review per order.
+- Undelivered orders stayed in the state percentages. Filtered to delivered orders.
+- A column counting early handovers was read as seller delay. The condition was reversed to count late handovers.
+- The seller share divided median seller days by median late days, from different groups of orders. Changed to total seller late days / total late days.
+- The share was a median across state pairs, giving small routes equal weight. Grouped directly by same state or cross state.
+- A seller's late days could exceed the order's late days. Capped at the order's late days.
+- A status check used `order_status = 'late'`, which never matches. Changed to `delivery_status`.
+- Route labels in a chart were reversed. Changed to seller state first, then customer state.
+
 ## 10. Open items
 
 - Break down `order_status` for the 23 orders in issue 9 and for the 2,865 reviews on orders with no delivery date.
-- Count duplicated `review_id` values and orders with more than one review, and check whether the findings change when each order counts once.
-- Freight analysis (not finished): the notebook query now filters statuses with `NOT IN ('canceled', 'unavailable')`. Next, add weight and volume, compare same-state and cross-state routes, and measure the share of each state's order lines served by in-state sellers.
-- Late share by seller state and by product category.
+- Count duplicated `review_id` values, orders with more than one review and orders with more than one seller.
+- Find why on-time orders get bad reviews.
+- Freight analysis (not finished): compare shipping charges for same-state and cross-state orders at similar weight, and for states with few or no sellers.
+- Late share by product category.
 - Put the cleaning steps into one script with automated row-count and flag-count checks.
 - A PostgreSQL star schema is planned but not built.
+
+## 11. Second round of analysis (31 December 2026)
+
+The queries are in `queries.sql`.
+
+### Data points and decisions
+
+| # | Topic | Evidence | Decision |
+|---|---|---|---|
+| 13 | Some orders have more than one review | SP went from 41,690 review rows to 41,472 orders after keeping one per order. Total orders affected not counted | State review query keeps one per order, using the lowest score |
+| 14 | An order can have items from different sellers | A delay cannot be assigned to one seller. Number of such orders not counted | Seller and route analysis uses single-seller orders only (an analysis choice, not a data error) |
+| 15 | Orders with no approval, carrier or delivery date | 146 orders: 141 canceled, 5 created | Expected for these statuses; kept |
+| 16 | `delivery_status` flag checked against dates | 0 mismatches | No change |
+| 17 | Orders with no delivery date in the new queries | 2,965 orders in the orders table | Excluded from the delivery analysis, not deleted. Seller and route queries also exclude missing carrier dates |
+
+### Results
+
+| Group (delivered, reviewed orders) | Result |
+|---|---|
+| Late orders, as share of orders | 6.7% |
+| Bad reviews on late orders | 62.5% |
+| Bad reviews on on-time orders | 9.3% |
+
+| Late, single-seller orders | Orders | Seller late days as % of late days | Capped |
+|---|---|---|---|
+| Same state | 1,560 | 34.37% | 21.71% |
+| Cross state | 4,961 | 14.41% | 9.57% |
